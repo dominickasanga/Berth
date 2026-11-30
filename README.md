@@ -5,7 +5,7 @@
 > **Status:** milestones 1 and 2 built (login with 2FA, app registry, env/secrets,
 > git deploy via compose, pre-deploy step, start/stop/restart, status, live
 > container logs, rollback, discovery of expected apps on disk, choice of existing folder or own clone, monitoring of supporting
-> services with graphs and email alerts). Not built yet: metrics for the Docker engine itself, the managed-service actions
+> services with graphs and email alerts). Not built yet: Docker engine actions (prune and removal; the read-only Docker page exists), the managed-service actions
 > (create database/user, backups, restore, flush, prune), Kite360-specific actions. Not yet run
 > against the real Kite360 repos or a real server. This file is the source
 > of truth for the next developer or AI agent picking this up. Read it fully before
@@ -599,6 +599,28 @@ points at the receiver's `received` folder (on the production server `/mnt/block
   and files `644`, so another user can read them. If yours are stricter, grant read access to Berth's user.
 - Not shown (they are not on disk, only in TusK's database and log): rejected uploads and retention passes.
   Retention deletion stays where it is, in the receiver.
+
+### Docker page (`/_berth/docker`)
+
+Where the Docker engine's disk space went. **Read-only: nothing on this page removes or changes anything.**
+It reads the engine's own API over its local socket (`/var/run/docker.sock`, or `DOCKER_HOST=unix://...`; a
+`tcp://` or `ssh://` host is refused), which gives exact byte counts, every 10 minutes and on **Read now**. The page shows the last
+reading and its time, because sizes can take a minute on a busy server.
+
+- **Tiles:** what Docker holds (and its share of the disk), how much of that is images and build cache no container uses,
+  and the free space of the disk under Docker's data folder. That folder is closed to Berth's user (mode 710), so Berth
+  measures the nearest readable folder above it (shown on the tile): the same disk unless the data folder is a mount of its own.
+  Nothing is shown when Docker runs elsewhere (a virtual machine on a Mac). The Overview carries the same one-line summary.
+- **Summary** like `docker system df` (totals match it; image totals count shared layers once, build cache leaves out its shared records).
+- **Images**, biggest first: size, *freed if removed* (without layers other images share), which containers use it, and a
+  *rollback copy* badge on the `berth-N` tags Berth keeps for rollback (`BERTH_KEEP_IMAGES` per image).
+  "Not in use" is per image, so it is a lower bound for removing several together; Docker's own "reclaimable" figure is higher because it counts layers that images in use still need.
+- **Volumes**, **stopped containers** and **networks**, with what uses each. Volumes are for information: Berth never removes one, and "no container" does not mean unneeded (a stopped or rebuilding stack looks the same).
+  A stopped container is what Start brings back, so it is not counted as space to win back.
+- **Logs without a size limit:** containers using the `json-file` log driver with no `max-size` grow their log without end.
+  Berth cannot read those files (they belong to root), so it flags the setting, not the size.
+- **Not built (phase 2, decided separately):** pruning dangling images and build cache, removing one image, trimming rollback copies. These
+  need a "no deploy is running" check across all apps and must go through the deploy engine, so the Rollback button stays truthful.
 
 ## 13. Updating Berth on the server
 

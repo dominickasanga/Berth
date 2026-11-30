@@ -1,0 +1,57 @@
+{{define "crumbs"}}<nav class="crumbs" aria-label="Breadcrumb"><span aria-current="page">Docker</span></nav>{{end}}
+{{define "content"}}
+<div class="row"><h1 style="flex:1">Docker</h1>
+{{if .Enabled}}<form method="post" action="{{base}}/docker/refresh"><button class="plain act-start" {{if .Reading}}disabled{{end}}>{{icon "rotate-cw"}}{{if .Reading}}Reading…{{else}}Read now{{end}}</button></form>{{end}}</div>
+{{if .Flash}}<p class="alert ok">{{icon "circle-check"}}<span>{{.Flash}}</span></p>{{end}}
+<p class="mute">Where the Docker engine's disk space went: images, volumes, build cache and networks. Read every 10 minutes. This page only reads: nothing here removes or changes anything.</p>
+
+{{if not .Enabled}}<div class="card"><p>The Docker page is not available.</p></div>
+{{else if not .Report}}<div class="card"><p>Docker has not been read yet.</p><p class="mute">The first reading runs about 10 seconds after Berth starts and can take a minute on a busy server. Reload shortly.</p></div>
+{{else if .Report.Error}}<p class="alert bad">{{icon "triangle-alert"}}<span>{{.Report.Error}}</span></p>
+{{else}}
+{{with .Report}}
+<p class="mute">Read {{.At.Format "2006-01-02 15:04:05"}} · Docker {{.Engine.Version}} · {{.Engine.StorageDriver}} · data in <code>{{.Engine.RootDir}}</code></p>
+
+<div class="tiles">
+<div class="card tile ok"><div class="mute">{{icon "box"}} Docker holds</div><div class="big">{{bytes .Total}}</div>
+{{if $.DiskPct}}<div class="bar"><span style="width:{{printf "%.0f" $.DiskPct}}%"></span></div><div class="mute">{{printf "%.0f" $.DiskPct}}% of this disk</div>{{else}}<div class="mute">layers, containers, volumes and build cache</div>{{end}}</div>
+<div class="card tile {{if .Unused}}warn{{else}}ok{{end}}"><div class="mute">{{icon "trash-2"}} Not in use</div><div class="big">{{bytes .Unused}}</div><div class="mute">images and build cache no container needs</div></div>
+{{with .Disk}}<div class="card tile {{if lt .Free 5368709120}}bad{{else}}ok{{end}}"><div class="mute">{{icon "hard-drive"}} Free on this disk</div><div class="big">{{bytes .Free}}</div><div class="mute">of {{bytes .Size}}, measured at <code>{{.Path}}</code></div></div>{{end}}
+</div>
+{{if not .Disk}}<p class="mute">The disk under Docker's data folder cannot be measured from here (Docker may run in a virtual machine, or the folder is not visible to Berth).</p>{{end}}
+
+<div class="card"><h2>{{icon "archive"}}Summary</h2>
+<table><tr><th></th><th>Total</th><th>In use</th><th>Size</th><th>Not in use</th></tr>
+{{range .Totals}}<tr><td><strong>{{.Name}}</strong></td><td>{{.Count}}</td><td>{{.Active}}</td><td>{{bytes .Bytes}}</td><td>{{bytes .Unused}}</td></tr>{{end}}</table>
+<p class="mute">Image totals count shared layers once. An image's "not in use" size is what removing it alone would free, so removing several together can free more. For <strong>volumes</strong>, "not in use" means no container has them mounted right now. That does not make them safe to delete: a stack that is stopped or being rebuilt looks the same, and volumes hold the data (Berth never removes one). Stopped <strong>containers</strong> are what Berth's Start button brings back.</p></div>
+
+{{if .LogRisks}}<div class="card"><h2>{{icon "triangle-alert"}}Logs without a size limit</h2>
+<p>{{len .LogRisks}} container{{if gt (len .LogRisks) 1}}s{{end}} log with Docker's <code>json-file</code> driver and no <code>max-size</code>, so the log file grows until the disk is full: {{range $i, $n := .LogRisks}}{{if $i}}, {{end}}<code>{{$n}}</code>{{end}}.</p>
+<p class="mute">Berth cannot read the log files (they belong to root), so it cannot tell how big they are. Set a limit for all containers in <code>/etc/docker/daemon.json</code> (<code>{"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"3"}}</code>, then restart Docker; it applies to containers created afterwards) or per service with <code>logging:</code> in its compose file.</p></div>{{end}}
+
+<div class="card"><h2>{{icon "box"}}Images <span class="mute" style="font-weight:400">biggest first</span></h2><div style="overflow-x:auto">
+<table><tr><th>Image</th><th>Size</th><th>Freed if removed</th><th>Used by</th><th>Created</th></tr>
+{{range .Images}}<tr><td>{{if .Tags}}{{range $i, $t := .Tags}}{{if $i}}<br>{{end}}<code>{{$t}}</code>{{end}}{{else}}<span class="mute">untagged</span> <code>{{printf "%.19s" .ID}}</code>{{end}}{{if .Rollback}} <span class="badge">rollback copy</span>{{end}}</td>
+<td>{{bytes .Size}}</td><td>{{bytes .Frees}}</td>
+<td>{{if .UsedBy}}{{range $i, $n := .UsedBy}}{{if $i}}, {{end}}{{$n}}{{end}}{{if .Project}} <span class="mute">({{.Project}})</span>{{end}}{{else}}<span class="badge warn">not in use</span>{{end}}</td>
+<td class="mute" style="white-space:nowrap">{{.Created.Format "2006-01-02"}}</td></tr>
+{{else}}<tr><td class="mute">No images.</td></tr>{{end}}</table></div>
+<p class="mute">"Freed if removed" leaves out layers other images share, so removing one image frees less than its size. <strong>Rollback copy</strong> images are the <code>berth-N</code> tags Berth keeps so an app can be rolled back; how many it keeps per image is set by <code>BERTH_KEEP_IMAGES</code>.</p></div>
+
+<div class="card"><h2>{{icon "database"}}Volumes</h2><div style="overflow-x:auto">
+<table><tr><th>Volume</th><th>Size</th><th>Used by</th><th>Stack</th></tr>
+{{range .Volumes}}<tr><td><code>{{printf "%.40s" .Name}}</code>{{if .Anonymous}} <span class="badge">anonymous</span>{{end}}</td><td>{{bytes .Size}}</td>
+<td>{{if .UsedBy}}{{range $i, $n := .UsedBy}}{{if $i}}, {{end}}{{$n}}{{end}}{{else}}<span class="badge warn">no container</span>{{end}}</td><td class="mute">{{.Project}}</td></tr>
+{{else}}<tr><td class="mute">No volumes.</td></tr>{{end}}</table></div>
+<p class="mute">Shown for information only. Berth never removes a volume.</p></div>
+
+{{if .Stopped}}<div class="card"><h2>{{icon "square"}}Stopped containers</h2><div style="overflow-x:auto">
+<table><tr><th>Container</th><th>Image</th><th>Status</th><th>Writable layer</th><th>Stack</th></tr>
+{{range .Stopped}}<tr><td>{{.Name}}</td><td><code>{{printf "%.40s" .Image}}</code></td><td>{{.Status}}</td><td>{{bytes .Size}}</td><td class="mute">{{.Project}}</td></tr>{{end}}</table></div></div>{{end}}
+
+<div class="card"><h2>{{icon "network"}}Networks</h2>
+<table><tr><th>Network</th><th>Driver</th><th>Containers</th></tr>
+{{range .Networks}}<tr><td>{{.Name}}{{if .BuiltIn}} <span class="badge">built in</span>{{end}}</td><td>{{.Driver}}</td><td>{{if .UsedBy}}{{range $i, $n := .UsedBy}}{{if $i}}, {{end}}{{$n}}{{end}}{{else if not .BuiltIn}}<span class="mute">none</span>{{end}}</td></tr>{{end}}</table></div>
+{{end}}
+{{end}}
+{{end}}

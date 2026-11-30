@@ -26,6 +26,7 @@ import (
 	"github.com/dominickasanga/berth/internal/crypt"
 	"github.com/dominickasanga/berth/internal/deploy"
 	"github.com/dominickasanga/berth/internal/discover"
+	"github.com/dominickasanga/berth/internal/docker"
 	"github.com/dominickasanga/berth/internal/logs"
 	"github.com/dominickasanga/berth/internal/monitor"
 	"github.com/dominickasanga/berth/internal/security"
@@ -58,6 +59,8 @@ type Server struct {
 	MailOn  bool
 	// Security scans the apps for vulnerable packages, risky containers and committed secrets.
 	Security *security.Runner
+	// Docker keeps the latest reading of what the Docker engine holds on disk, for the Docker page.
+	Docker *docker.Collector
 	// Access keeps the latest SSH report (failed attempts, logins) for the Security page.
 	Access *security.AccessWatcher
 	// Version is shown in the page footer so you can see which build is running.
@@ -93,6 +96,12 @@ func (s *Server) Handler() (http.Handler, error) {
 		"v":       func() string { return ver },
 		"base":    func() string { return s.BasePath },
 		"version": func() string { return s.Version },
+		"bytes": func(n int64) string { // a size; the engine reports -1 when it did not measure one
+			if n < 0 {
+				return "unknown"
+			}
+			return monitor.Format("bytes", float64(n))
+		},
 		"icon": func(name string) template.HTML { // one icon from the cached sprite
 			return template.HTML(`<svg class="i" aria-hidden="true" focusable="false"><use href="` + s.BasePath + `/static/icons.svg?v=` + ver + `#` + name + `"/></svg>`)
 		},
@@ -127,6 +136,8 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("GET /overview", s.auth(s.overviewPage))
 	mux.HandleFunc("GET /security", s.auth(s.securityPage))
 	mux.HandleFunc("POST /security/scan", s.auth(s.securityScan))
+	mux.HandleFunc("GET /docker", s.auth(s.dockerPage))
+	mux.HandleFunc("POST /docker/refresh", s.auth(s.dockerRefresh))
 	mux.HandleFunc("GET /backups", s.auth(s.backupsPage))
 	mux.HandleFunc("GET /services", s.auth(s.servicesPage))
 	mux.HandleFunc("GET /services/new", s.auth(s.serviceNewPage))

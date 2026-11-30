@@ -22,6 +22,7 @@ import (
 	"github.com/dominickasanga/berth/config"
 	"github.com/dominickasanga/berth/internal/crypt"
 	"github.com/dominickasanga/berth/internal/deploy"
+	"github.com/dominickasanga/berth/internal/docker"
 	"github.com/dominickasanga/berth/internal/logs"
 	"github.com/dominickasanga/berth/internal/monitor"
 	"github.com/dominickasanga/berth/internal/receiver"
@@ -229,6 +230,8 @@ func main() {
 		srv.MailOn = mail != nil
 		srv.Security = &security.Runner{Store: st, Dir: srv.Deploy.CheckoutDir, ProjectName: deploy.ProjectName, Vuln: &security.VulnChecker{}}
 		go srv.Security.Run(ctx)
+		srv.Docker = &docker.Collector{}
+		go srv.Docker.Run(ctx)
 		srv.Access = &security.AccessWatcher{AuthLog: os.Getenv("BERTH_AUTH_LOG")}
 		go srv.Access.Run(ctx)
 		go srv.Sampler.Run(ctx)

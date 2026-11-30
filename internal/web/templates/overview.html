@@ -11,6 +11,7 @@
 <div class="grid charts">{{range .Charts}}<div class="card chart"><div class="row" style="margin-bottom:4px"><strong>{{.Title}}</strong><span style="flex:1"></span><span class="mute">{{.Last}}</span></div>{{.SVG}}</div>{{end}}</div>
 {{with .Disks}}<div class="card"><h2>{{icon "hard-drive"}}{{.Title}}</h2><table><tr>{{range .Columns}}<th>{{.}}</th>{{end}}</tr>{{range .Rows}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</table></div>{{end}}
 {{else}}<div class="card mute">No server numbers yet. They are measured on the Linux server where Berth runs and appear after the first check (within 30 seconds).</div>{{end}}
+{{with .Docker}}<p class="mute">{{icon "box"}} Docker holds <strong>{{bytes .Total}}</strong> on this server, <strong>{{bytes .Unused}}</strong> of it images and build cache no container uses. <a href="{{base}}/docker">Details</a></p>{{end}}
 
 <h2 class="grouphead">{{icon "box"}}Apps</h2>
 <div class="card"><table><tr><th>App</th><th>Containers</th><th>CPU</th><th>Memory</th><th>Restarts</th><th></th></tr>

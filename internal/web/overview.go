@@ -164,6 +164,7 @@ func (s *Server) overviewPage(w http.ResponseWriter, r *http.Request, a *store.A
 		sums = append(sums, groupSummary{Key: g.Key, Title: g.Title, Icon: g.Icon, Total: len(g.Cards), Down: g.Down, Alerts: g.Alerts})
 	}
 	data["Groups"] = sums
+	data["Docker"] = s.dockerSummary()
 	s.render(w, "overview", data)
 }
 
