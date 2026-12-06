@@ -85,6 +85,7 @@ type sshEvent struct {
 	Port          string
 	Invalid, Fail bool // Fail: a failed attempt; otherwise a successful login
 	Method        string
+	Detail        string // of a login: what sshd says after "ssh2:", such as the key type and fingerprint
 }
 
 var (
@@ -92,7 +93,7 @@ var (
 	classicLine = regexp.MustCompile(`^([A-Z][a-z]{2}\s+\d{1,2} \d\d:\d\d:\d\d) \S+ sshd(?:-session)?(?:\[\d+\])?: (.*)$`)
 	failedMsg   = regexp.MustCompile(`^Failed (\S+) for (invalid user )?(\S+) from (\S+) port (\d+)`)
 	invalidMsg  = regexp.MustCompile(`^Invalid user (\S*) from (\S+) port (\d+)`)
-	acceptedMsg = regexp.MustCompile(`^Accepted (\S+) for (\S+) from (\S+) port (\d+)`)
+	acceptedMsg = regexp.MustCompile(`^Accepted (\S+) for (\S+) from (\S+) port (\d+)(?: ssh2)?(?:: (.*))?`)
 )
 
 // logTime reads the time of a log line: ISO 8601 (newer Ubuntu) or "Nov 24 12:15:03" (older, no year).
@@ -135,7 +136,7 @@ func parseEvents(r io.Reader, now time.Time) []sshEvent {
 			out = append(out, sshEvent{At: at, User: m[1], IP: m[2], Port: m[3], Fail: true, Invalid: true, Method: "invalid"})
 		case acceptedMsg.MatchString(msg):
 			m := acceptedMsg.FindStringSubmatch(msg)
-			out = append(out, sshEvent{At: at, User: m[2], IP: m[3], Port: m[4], Method: m[1]})
+			out = append(out, sshEvent{At: at, User: m[2], IP: m[3], Port: m[4], Method: m[1], Detail: strings.TrimSpace(m[5])})
 		}
 	}
 	return out
@@ -200,17 +201,16 @@ func window(failed []sshEvent, since time.Time) SSHWindow {
 // flagThreshold is how many failures from one address, in the day before a successful login, make it worth a look.
 const flagThreshold = 5
 
-// Summarize turns log events into a report. Failed attempts of one connection are counted once per line,
-// and the "Invalid user" line that sshd writes next to "Failed password for invalid user" is not counted twice.
-func Summarize(events []sshEvent, now time.Time) SSHReport {
+// splitEvents separates the failed attempts from the successful logins. Failed attempts of one connection are
+// counted once per line: the "Invalid user" line that sshd writes next to "Failed password for invalid user"
+// is the same attempt and is dropped.
+func splitEvents(events []sshEvent) (fails, logins []sshEvent) {
 	failedKeys := map[string]bool{}
 	for _, e := range events {
 		if e.Fail && e.Method != "invalid" {
 			failedKeys[e.IP+"|"+e.Port+"|"+e.User] = true
 		}
 	}
-	var fails []sshEvent
-	var logins []sshEvent
 	for _, e := range events {
 		switch {
 		case e.Fail && e.Method == "invalid" && failedKeys[e.IP+"|"+e.Port+"|"+e.User]:
@@ -221,6 +221,13 @@ func Summarize(events []sshEvent, now time.Time) SSHReport {
 			logins = append(logins, e)
 		}
 	}
+	return fails, logins
+}
+
+// Summarize turns log events into a report. Failed attempts of one connection are counted once per line,
+// and the "Invalid user" line that sshd writes next to "Failed password for invalid user" is not counted twice.
+func Summarize(events []sshEvent, now time.Time) SSHReport {
+	fails, logins := splitEvents(events)
 	rep := SSHReport{At: now, Day: window(fails, now.Add(-24*time.Hour)), Week: window(fails, now.Add(-7*24*time.Hour))}
 	sort.Slice(logins, func(i, j int) bool { return logins[i].At.After(logins[j].At) })
 	for _, l := range logins {

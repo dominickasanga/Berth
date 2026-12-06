@@ -235,6 +235,10 @@ func main() {
 		go srv.Docker.Run(ctx)
 		srv.Access = &security.AccessWatcher{AuthLog: os.Getenv("BERTH_AUTH_LOG")}
 		go srv.Access.Run(ctx)
+		if mail != nil { // every successful SSH login is emailed, about a minute after it
+			go (&security.SSHLoginNotifier{AuthLog: os.Getenv("BERTH_AUTH_LOG"), Store: st, Mail: mail,
+				PublicURL: strings.TrimRight(os.Getenv("BERTH_PUBLIC_URL"), "/")}).Run(ctx)
+		}
 		go srv.Sampler.Run(ctx)
 		log.Printf("monitoring services every %ds, keeping %d days; alert email %s", interval, retention, map[bool]string{true: "on", false: "off (set BERTH_SMTP_HOST and BERTH_ALERT_TO)"}[mail != nil])
 		h, err := srv.Handler()

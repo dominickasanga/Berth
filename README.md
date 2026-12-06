@@ -579,7 +579,7 @@ are never read into a result.
 
 ### Sign-in emails
 
-Every **successful** sign-in to Berth is emailed through the same channel as the alerts (`BERTH_ALERT_TO`, with GopherPost or SMTP: see section 8).
+Every **successful** sign-in to Berth, and every successful **SSH login to the server** (below), is emailed through the same channel as the alerts (`BERTH_ALERT_TO`, with GopherPost or SMTP: see section 8).
 Without email set up nothing is sent. A failed sign-in is not emailed (it is in the audit trail and on this page).
 
 - **What it says:** the user, the time (UTC), the visitor's address (Cloudflare's header, else the first forwarded address, else the connection's) and,
@@ -593,6 +593,24 @@ Without email set up nothing is sent. A failed sign-in is not emailed (it is in 
 - It is sent in the background, once. A slow or broken mail server never delays or blocks a sign-in; a failure is only in Berth's log (`sign-in email for ... not sent`).
   If `BERTH_PUBLIC_URL` is set, the email links to the Audit page.
 - Addresses are never looked up (no location, no reverse DNS) or sent anywhere except in this email.
+
+**SSH logins to the server.** Every successful login over SSH is emailed, within about a minute of it. A separate check reads the SSH log
+(`BERTH_AUTH_LOG`, default `/var/log/auth.log`; Berth's user needs read access, on Ubuntu the `adm` group) every minute, looking only at the `Accepted` lines, so
+it stays cheap on a big log (27 ms for 109 MB, against 3 s for the full parse the Security page does every 5 minutes).
+
+- **What it says:** the server, the user, the time (UTC, from the log), the address and port, the method, and for a key login **which key** (type and fingerprint,
+  so you can tell your own laptop's key from an unknown one). It also says whether this user has logged in from that address before (in the log Berth can read: the
+  current and previous log, roughly two to three weeks), and how many failed attempts came from that address in the 24 hours before.
+  The subject starts with `[Berth] CHECK SSH login` for a login as **root**, a **new address**, or **5 or more failures first**. A password login adds a note that keys-only would be safer.
+  The advice in the email says how to see and end the session (`w`, `pkill`) and what to review (`last`, `journalctl`, `authorized_keys`).
+- **Each login is emailed once.** Berth records the logins it dealt with in its database (`ssh_login_notified`: time, user, address and port, pruned after 30 days),
+  and records one **only after the email was sent**. So a restart or an update repeats nothing, a login that happened while Berth was restarting is emailed late (within 48 hours),
+  and when the mail service is down the email is retried every minute until it goes through.
+- **The first run is silent:** logins already in the log when this is first switched on are history and are not emailed.
+  Rotation of the log is followed (the previous file is read right after a rotation). At most 20 emails per check, the rest on the next one.
+- **Not covered:** logins that sshd does not log as `Accepted ...` (for example another login service), and automation that logs in often (a backup or deploy job over SSH
+  gets one email per login). There is no filter yet. Sign-in emails need the alert email settings from section 8; without them nothing is sent.
+- If the log cannot be read, Berth says so once in its own log (not every minute) and sends nothing, and records nothing, so nothing is lost once it can be read.
 
 ### Backups page (`/_berth/backups`)
 

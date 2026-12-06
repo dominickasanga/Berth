@@ -416,6 +416,41 @@ func (s *Store) SignInHistory(ctx context.Context, user, ip string, now time.Tim
 	return
 }
 
+// ---- SSH login emails ----
+
+// MarkSSHLogin records that a login was dealt with. It returns false if it already was.
+func (s *Store) MarkSSHLogin(ctx context.Context, key string) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `INSERT INTO ssh_login_notified (key) VALUES ($1) ON CONFLICT DO NOTHING`, key)
+	return tag.RowsAffected() == 1, err
+}
+
+// SSHLoginsNotified says which of the keys were already dealt with.
+func (s *Store) SSHLoginsNotified(ctx context.Context, keys []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT key FROM ssh_login_notified WHERE key = ANY($1)`, keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out[k] = true
+	}
+	return out, rows.Err()
+}
+
+// PruneSSHLogins forgets logins older than before (never the baseline marker).
+func (s *Store) PruneSSHLogins(ctx context.Context, before time.Time) error {
+	_, err := s.Pool.Exec(ctx, `DELETE FROM ssh_login_notified WHERE at < $1 AND key <> '~baseline'`, before)
+	return err
+}
+
 // LoginIP is one address that failed to sign in to Berth.
 type LoginIP struct {
 	IP    string

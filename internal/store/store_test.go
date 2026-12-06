@@ -47,3 +47,47 @@ func TestPoolIsCapped(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestSSHLoginNotifiedKeys(t *testing.T) {
+	dsn := os.Getenv("BERTH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("BERTH_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	raw, err := Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.Pool.Exec(ctx, `CREATE SCHEMA IF NOT EXISTS store_test_ssh`)
+	raw.Pool.Close()
+	st, err := Open(ctx, dsn+"&search_path=store_test_ssh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Pool.Close()
+	st.Pool.Exec(ctx, `DELETE FROM ssh_login_notified`)
+
+	if first, err := st.MarkSSHLogin(ctx, "~baseline"); err != nil || !first {
+		t.Fatalf("first mark: %v %v", first, err)
+	}
+	if again, err := st.MarkSSHLogin(ctx, "~baseline"); err != nil || again {
+		t.Fatalf("the same key twice must report it was already there: %v %v", again, err)
+	}
+	st.MarkSSHLogin(ctx, "1|ubuntu|1.2.3.4|22")
+	got, err := st.SSHLoginsNotified(ctx, []string{"1|ubuntu|1.2.3.4|22", "2|ubuntu|1.2.3.4|22"})
+	if err != nil || !got["1|ubuntu|1.2.3.4|22"] || got["2|ubuntu|1.2.3.4|22"] || len(got) != 1 {
+		t.Fatalf("%v %v", got, err)
+	}
+	if got, err := st.SSHLoginsNotified(ctx, nil); err != nil || len(got) != 0 {
+		t.Fatalf("no keys: %v %v", got, err)
+	}
+	// pruning forgets old logins but never the baseline marker
+	st.Pool.Exec(ctx, `UPDATE ssh_login_notified SET at = now() - interval '90 days'`)
+	if err := st.PruneSSHLogins(ctx, time.Now().Add(-30*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = st.SSHLoginsNotified(ctx, []string{"~baseline", "1|ubuntu|1.2.3.4|22"})
+	if !got["~baseline"] || got["1|ubuntu|1.2.3.4|22"] {
+		t.Fatalf("after pruning: %v", got)
+	}
+}
