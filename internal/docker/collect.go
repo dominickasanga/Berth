@@ -107,7 +107,13 @@ func newAPI() (*api, error) {
 }
 
 func (a *api) get(ctx context.Context, path string, v any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+path, nil)
+	return a.send(ctx, http.MethodGet, path, v)
+}
+
+// send makes one request. A 2xx answer is decoded into v (when v is not nil); anything else becomes an
+// error carrying the engine's own message.
+func (a *api) send(ctx context.Context, method, path string, v any) error {
+	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+path, nil)
 	if err != nil {
 		return err
 	}
@@ -120,8 +126,15 @@ func (a *api) get(ctx context.Context, path string, v any) error {
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		var e struct{ Message string }
+		if json.Unmarshal(body, &e) == nil && e.Message != "" {
+			return errors.New(e.Message)
+		}
 		return fmt.Errorf("docker %s: %s", path, strings.TrimSpace(string(body)))
+	}
+	if v == nil {
+		return nil
 	}
 	return json.Unmarshal(body, v)
 }

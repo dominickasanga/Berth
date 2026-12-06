@@ -5,7 +5,7 @@
 > **Status:** milestones 1 and 2 built (login with 2FA, app registry, env/secrets,
 > git deploy via compose, pre-deploy step, start/stop/restart, status, live
 > container logs, rollback, discovery of expected apps on disk, choice of existing folder or own clone, monitoring of supporting
-> services with graphs and email alerts). Not built yet: Docker engine actions (prune and removal; the read-only Docker page exists), the managed-service actions
+> services with graphs and email alerts). Not built yet: the managed-service actions
 > (create database/user, backups, restore, flush, prune), Kite360-specific actions. Not yet run
 > against the real Kite360 repos or a real server. This file is the source
 > of truth for the next developer or AI agent picking this up. Read it fully before
@@ -602,7 +602,7 @@ points at the receiver's `received` folder (on the production server `/mnt/block
 
 ### Docker page (`/_berth/docker`)
 
-Where the Docker engine's disk space went. **Read-only: nothing on this page removes or changes anything.**
+Where the Docker engine's disk space went, and four ways to win some back (below). Reading changes nothing.
 It reads the engine's own API over its local socket (`/var/run/docker.sock`, or `DOCKER_HOST=unix://...`; a
 `tcp://` or `ssh://` host is refused), which gives exact byte counts, every 10 minutes and on **Read now**. The page shows the last
 reading and its time, because sizes can take a minute on a busy server.
@@ -619,8 +619,22 @@ reading and its time, because sizes can take a minute on a busy server.
   A stopped container is what Start brings back, so it is not counted as space to win back.
 - **Logs without a size limit:** containers using the `json-file` log driver with no `max-size` grow their log without end.
   Berth cannot read those files (they belong to root), so it flags the setting, not the size.
-- **Not built (phase 2, decided separately):** pruning dangling images and build cache, removing one image, trimming rollback copies. These
-  need a "no deploy is running" check across all apps and must go through the deploy engine, so the Rollback button stays truthful.
+- **Free up space** (the only things on the page that change anything). Each button asks first (the dialog names what goes),
+  is written to the Audit page (`docker.prune_images`, `docker.prune_cache`, `docker.trim_rollbacks`, `docker.image_remove`, with
+  `.refused` or `.failed` added when it did not happen), and shows what Docker really freed:
+  - **Untagged images** no container uses (the engine's `dangling` prune: tagged images are never touched).
+  - **Build cache** not used for 7 days, or all unused cache. Only makes the next build slower.
+  - **Rollback copies:** keep the newest N `berth-N` images of every app (1 to 20; the newest is the running version). This goes through the
+    deploy engine, which also marks those deploys as no longer rollbackable, so the Rollback button stays truthful. Rollback copies are never removed one by one.
+  - **One unused image**, from the Images table (a Remove button appears only on tagged images that no container uses and that are not rollback copies).
+    Berth re-checks the engine's current state when you click, not the page you were looking at, and never forces: Docker itself refuses an image a container uses.
+    It is pulled or built again the next time something needs it.
+- **Safety rules.** Every action first takes every app's deploy lock, so it **refuses while any deploy or rollback is running** and no deploy can start
+  until it is done (a build would otherwise lose its cache or base image). A build started by hand outside Berth is not covered.
+  Berth **never removes volumes, containers or networks**, and never uses `image prune -a`, which would delete the rollback copies of every stopped app.
+- **Testing the actions:** the unit tests use a fake engine. Two opt-in tests run against a real Docker with images made up for the test, and nothing else is touched:
+  `BERTH_TEST_DOCKER=1 DOCKER_HOST=unix://... go test ./internal/docker ./internal/deploy -run Live` (the deploy one also needs `BERTH_TEST_DATABASE_URL`).
+  The two prune calls are only checked against the fake engine: they were not run on a real server.
 
 ## 13. Updating Berth on the server
 

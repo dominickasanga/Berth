@@ -266,6 +266,31 @@ func (e *Engine) Idle(appID int64, fn func() error) error {
 	return fn()
 }
 
+// IdleAll runs fn only while no deploy or rollback of any of the apps is running, and keeps them from
+// starting until fn returns (ErrBusy otherwise). Anything that changes what the engine holds, such as
+// removing images or build cache, goes through it.
+func (e *Engine) IdleAll(appIDs []int64, fn func() error) error {
+	ids := append([]int64(nil), appIDs...)
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	var held []*sync.Mutex
+	defer func() {
+		for _, lk := range held {
+			lk.Unlock()
+		}
+	}()
+	for i, id := range ids {
+		if i > 0 && id == ids[i-1] {
+			continue
+		}
+		lk := e.lockFor(id)
+		if !lk.TryLock() {
+			return ErrBusy
+		}
+		held = append(held, lk)
+	}
+	return fn()
+}
+
 // Start begins a deploy in the background and returns the deploy id.
 func (e *Engine) Start(ctx context.Context, a store.App) (int64, error) {
 	return e.launch(ctx, a, "deploy", func(w io.Writer, id int64) (string, error) {
@@ -495,22 +520,42 @@ func (e *Engine) tagImages(ctx context.Context, a store.App, deployID int64, w i
 	return nil
 }
 
+// staleRollbackIDs returns, from a repository's tags, the deploy ids of the berth-<id> tags beyond the
+// newest keep, newest of the stale ones first. Other tags are ignored.
+func staleRollbackIDs(tags []string, keep int) []int64 {
+	var ids []int64
+	for _, tag := range tags {
+		if n, ok := strings.CutPrefix(tag, "berth-"); ok {
+			if id, err := strconv.ParseInt(n, 10, 64); err == nil {
+				ids = append(ids, id)
+			}
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] > ids[j] })
+	return ids[min(keep, len(ids)):]
+}
+
 // pruneImages removes only the berth-<id> tags beyond the newest KeepImages (default 5).
 // It never touches volumes, containers or other tags.
 func (e *Engine) pruneImages(ctx context.Context, a store.App, w io.Writer) {
+	keep := e.KeepImages
+	if keep <= 0 {
+		keep = 5
+	}
+	e.trimImages(ctx, a, keep, w) // a failure here is silent, as before: the deploy itself succeeded
+}
+
+// trimImages removes the berth-<id> tags beyond the newest keep and returns how many it removed.
+func (e *Engine) trimImages(ctx context.Context, a store.App, keep int, w io.Writer) (int, error) {
 	var removed []int64
 	defer func() {
 		if len(removed) > 0 {
 			e.Store.UnmarkImagesTagged(ctx, removed)
 		}
 	}()
-	keep := e.KeepImages
-	if keep <= 0 {
-		keep = 5
-	}
 	refs, err := e.imageRefs(ctx, a)
 	if err != nil {
-		return
+		return 0, err
 	}
 	for _, ref := range refs {
 		repo, _ := splitRef(ref)
@@ -518,22 +563,40 @@ func (e *Engine) pruneImages(ctx context.Context, a store.App, w io.Writer) {
 		if err != nil {
 			continue
 		}
-		var ids []int64
-		for _, tag := range strings.Fields(string(out)) {
-			if n, ok := strings.CutPrefix(tag, "berth-"); ok {
-				if id, err := strconv.ParseInt(n, 10, 64); err == nil {
-					ids = append(ids, id)
-				}
-			}
-		}
-		sort.Slice(ids, func(i, j int) bool { return ids[i] > ids[j] })
-		for _, id := range ids[min(keep, len(ids)):] {
+		for _, id := range staleRollbackIDs(strings.Fields(string(out)), keep) {
 			if exec.Command("docker", "rmi", repo+":"+rollbackTag(id)).Run() == nil {
 				removed = append(removed, id)
 				fmt.Fprintf(w, "removed old %s:%s\n", repo, rollbackTag(id))
 			}
 		}
 	}
+	return len(removed), nil
+}
+
+// TrimRollbackImages keeps only the newest keep rollback copies of each app's images (at least 1, the
+// running version's). It holds every app's deploy lock meanwhile, so it refuses with ErrBusy while any
+// deploy or rollback runs. It returns how many copies were removed and a line per removal.
+func (e *Engine) TrimRollbackImages(ctx context.Context, apps []store.App, keep int) (int, string, error) {
+	if keep < 1 {
+		return 0, "", fmt.Errorf("%w: keep at least 1", ErrBadInput)
+	}
+	ids := make([]int64, len(apps))
+	for i, a := range apps {
+		ids[i] = a.ID
+	}
+	var buf strings.Builder
+	n := 0
+	err := e.IdleAll(ids, func() error {
+		for _, a := range apps {
+			k, err := e.trimImages(ctx, a, keep, &buf)
+			if err != nil { // an app that was never deployed has nothing to trim
+				fmt.Fprintf(&buf, "%s: skipped (%v)\n", a.Name, err)
+			}
+			n += k
+		}
+		return nil
+	})
+	return n, buf.String(), err
 }
 
 // LogStream runs `compose logs -f` until ctx is cancelled, writing lines to w.

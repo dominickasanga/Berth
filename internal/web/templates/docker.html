@@ -3,7 +3,8 @@
 <div class="row"><h1 style="flex:1">Docker</h1>
 {{if .Enabled}}<form method="post" action="{{base}}/docker/refresh"><button class="plain act-start" {{if .Reading}}disabled{{end}}>{{icon "rotate-cw"}}{{if .Reading}}Reading…{{else}}Read now{{end}}</button></form>{{end}}</div>
 {{if .Flash}}<p class="alert ok">{{icon "circle-check"}}<span>{{.Flash}}</span></p>{{end}}
-<p class="mute">Where the Docker engine's disk space went: images, volumes, build cache and networks. Read every 10 minutes. This page only reads: nothing here removes or changes anything.</p>
+{{if .Err}}<p class="alert bad">{{icon "triangle-alert"}}<span>{{.Err}}</span></p>{{end}}
+<p class="mute">Where the Docker engine's disk space went: images, volumes, build cache and networks. Read every 10 minutes. The only things here that change anything are the buttons under <strong>Free up space</strong> and the Remove button on an unused image.</p>
 
 {{if not .Enabled}}<div class="card"><p>The Docker page is not available.</p></div>
 {{else if not .Report}}<div class="card"><p>Docker has not been read yet.</p><p class="mute">The first reading runs about 10 seconds after Berth starts and can take a minute on a busy server. Reload shortly.</p></div>
@@ -20,6 +21,21 @@
 </div>
 {{if not .Disk}}<p class="mute">The disk under Docker's data folder cannot be measured from here (Docker may run in a virtual machine, or the folder is not visible to Berth).</p>{{end}}
 
+{{with $.FreeUp}}<div class="card"><h2>{{icon "trash-2"}}Free up space</h2>
+<p class="mute">Each button asks first, is recorded in the Audit page, and refuses while any deploy or rollback is running (a build would lose its cache or base image). Berth never removes volumes, containers or networks, and never forces Docker to remove an image a container uses.</p>
+<table>
+<tr><td><strong>Untagged images</strong><br><span class="mute">Left behind by rebuilds. No container uses them and no tag points at them.</span></td>
+<td>{{.Untagged}} · about {{bytes .UntaggedBytes}}</td>
+<td><form method="post" action="{{base}}/docker/prune-images" data-confirm="Remove the untagged images no container uses ({{.Untagged}}, about {{bytes .UntaggedBytes}})? Tagged images, rollback copies, containers and volumes are not touched."><button class="plain act-remove" {{if not .Untagged}}disabled{{end}}>{{icon "trash-2"}}Remove</button></form></td></tr>
+<tr><td><strong>Build cache</strong><br><span class="mute">Speeds up builds. Clearing it only makes the next build slower.</span></td>
+<td>about {{bytes .CacheBytes}}</td>
+<td><form method="post" action="{{base}}/docker/prune-cache" data-confirm="Clear the unused build cache (about {{bytes .CacheBytes}})? The next build of each app will be slower." class="row" style="gap:6px;margin:0"><select name="age" aria-label="Which build cache"><option value="7d">not used for 7 days</option><option value="all">all unused</option></select><button class="plain act-remove" {{if not .CacheBytes}}disabled{{end}}>{{icon "trash-2"}}Clear</button></form></td></tr>
+<tr><td><strong>Rollback copies</strong><br><span class="mute">The <code>berth-N</code> images that let an app roll back. Berth keeps {{$.Keep}} per image after each deploy.</span></td>
+<td>{{.Rollbacks}} not in use · about {{bytes .RollbackBytes}}</td>
+<td><form method="post" action="{{base}}/docker/trim-rollbacks" data-confirm="Keep only the newest copies of every app's images, as many as the number you typed? Older deploys can no longer be rolled back to. The running version is always kept." class="row" style="gap:6px;margin:0"><label class="mute" for="keep">keep newest</label><input id="keep" name="keep" type="number" min="1" max="20" value="2" style="width:4.5em" required><button class="plain act-remove" {{if not .Rollbacks}}disabled{{end}}>{{icon "trash-2"}}Trim</button></form></td></tr>
+</table>
+<p class="mute">The sizes are estimates from the last reading; the message after each action says what Docker really freed. Images that are not in use and not rollback copies can be removed one by one in the Images table below.</p></div>{{end}}
+
 <div class="card"><h2>{{icon "archive"}}Summary</h2>
 <table><tr><th></th><th>Total</th><th>In use</th><th>Size</th><th>Not in use</th></tr>
 {{range .Totals}}<tr><td><strong>{{.Name}}</strong></td><td>{{.Count}}</td><td>{{.Active}}</td><td>{{bytes .Bytes}}</td><td>{{bytes .Unused}}</td></tr>{{end}}</table>
@@ -30,13 +46,14 @@
 <p class="mute">Berth cannot read the log files (they belong to root), so it cannot tell how big they are. Set a limit for all containers in <code>/etc/docker/daemon.json</code> (<code>{"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"3"}}</code>, then restart Docker; it applies to containers created afterwards) or per service with <code>logging:</code> in its compose file.</p></div>{{end}}
 
 <div class="card"><h2>{{icon "box"}}Images <span class="mute" style="font-weight:400">biggest first</span></h2><div style="overflow-x:auto">
-<table><tr><th>Image</th><th>Size</th><th>Freed if removed</th><th>Used by</th><th>Created</th></tr>
+<table><tr><th>Image</th><th>Size</th><th>Freed if removed</th><th>Used by</th><th>Created</th><th></th></tr>
 {{range .Images}}<tr><td>{{if .Tags}}{{range $i, $t := .Tags}}{{if $i}}<br>{{end}}<code>{{$t}}</code>{{end}}{{else}}<span class="mute">untagged</span> <code>{{printf "%.19s" .ID}}</code>{{end}}{{if .Rollback}} <span class="badge">rollback copy</span>{{end}}</td>
 <td>{{bytes .Size}}</td><td>{{bytes .Frees}}</td>
 <td>{{if .UsedBy}}{{range $i, $n := .UsedBy}}{{if $i}}, {{end}}{{$n}}{{end}}{{if .Project}} <span class="mute">({{.Project}})</span>{{end}}{{else}}<span class="badge warn">not in use</span>{{end}}</td>
-<td class="mute" style="white-space:nowrap">{{.Created.Format "2006-01-02"}}</td></tr>
+<td class="mute" style="white-space:nowrap">{{.Created.Format "2006-01-02"}}</td>
+<td>{{if and .Tags (not .UsedBy) (not .Rollback)}}<form method="post" action="{{base}}/docker/images/remove" data-confirm="Remove {{range $i, $t := .Tags}}{{if $i}}, {{end}}{{$t}}{{end}} (about {{bytes .Frees}})? It is pulled or built again the next time something needs it."><input type="hidden" name="id" value="{{.ID}}"><button class="plain act-remove">{{icon "trash-2"}}Remove</button></form>{{end}}</td></tr>
 {{else}}<tr><td class="mute">No images.</td></tr>{{end}}</table></div>
-<p class="mute">"Freed if removed" leaves out layers other images share, so removing one image frees less than its size. <strong>Rollback copy</strong> images are the <code>berth-N</code> tags Berth keeps so an app can be rolled back; how many it keeps per image is set by <code>BERTH_KEEP_IMAGES</code>.</p></div>
+<p class="mute">"Freed if removed" leaves out layers other images share, so removing one image frees less than its size. <strong>Rollback copy</strong> images are the <code>berth-N</code> tags Berth keeps so an app can be rolled back; they are trimmed together under Free up space, never one by one. Only images no container uses can be removed here.</p></div>
 
 <div class="card"><h2>{{icon "database"}}Volumes</h2><div style="overflow-x:auto">
 <table><tr><th>Volume</th><th>Size</th><th>Used by</th><th>Stack</th></tr>

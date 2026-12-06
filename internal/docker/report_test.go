@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -166,30 +168,96 @@ func TestMeasureDisk(t *testing.T) {
 	}
 }
 
-// fakeDocker answers the four read-only endpoints on a unix socket and fails the test on anything else.
-func fakeDocker(t *testing.T) {
+// recorder keeps every request the fake engine received, as "METHOD /path?query".
+type recorder struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (r *recorder) add(req *http.Request) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, req.Method+" "+req.URL.RequestURI())
+}
+
+func (r *recorder) all() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.calls...)
+}
+
+// writes are the requests that change something.
+func (r *recorder) writes() []string {
+	var out []string
+	for _, c := range r.all() {
+		if !strings.HasPrefix(c, "GET ") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// shortSocket is a socket path short enough for macOS (about 100 characters at most), which a test
+// name's temp folder is not.
+func shortSocket(t *testing.T) string {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "d.sock")
+	dir, err := os.MkdirTemp("", "bd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return filepath.Join(dir, "d.sock")
+}
+
+// fakeDocker answers the Engine API on a unix socket, with df as the /system/df answer, and fails the
+// test on anything it does not know.
+func fakeDocker(t *testing.T) *recorder { return fakeDockerDF(t, dfFixture) }
+
+func fakeDockerDF(t *testing.T, df string) *recorder {
+	t.Helper()
+	sock := shortSocket(t)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
-		t.Skip("unix sockets unavailable:", err)
+		t.Fatal(err) // not a skip: a skipped fake would hide that the tests using it did not run
 	}
+	rec := &recorder{}
+	root := t.TempDir()
 	mux := http.NewServeMux()
-	mux.HandleFunc("/info", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"ServerVersion":"27.5.1","DockerRootDir":"` + t.TempDir() + `","Driver":"overlay2","LoggingDriver":"json-file","Containers":2,"ContainersRunning":1,"Images":4}`))
+	mux.HandleFunc("GET /info", func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r)
+		w.Write([]byte(`{"ServerVersion":"27.5.1","DockerRootDir":"` + root + `","Driver":"overlay2","LoggingDriver":"json-file","Containers":2,"ContainersRunning":1,"Images":4}`))
 	})
-	mux.HandleFunc("/system/df", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(dfFixture)) })
-	mux.HandleFunc("/networks", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`[{"Name":"bridge","Driver":"bridge"}]`)) })
-	mux.HandleFunc("/containers/", func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/json") || r.Method != http.MethodGet {
-			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
-		}
+	mux.HandleFunc("GET /system/df", func(w http.ResponseWriter, r *http.Request) { rec.add(r); w.Write([]byte(df)) })
+	mux.HandleFunc("GET /networks", func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r)
+		w.Write([]byte(`[{"Name":"bridge","Driver":"bridge"}]`))
+	})
+	mux.HandleFunc("GET /containers/", func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r)
 		w.Write([]byte(`{"HostConfig":{"LogConfig":{"Type":"json-file","Config":{}}}}`))
+	})
+	mux.HandleFunc("POST /images/prune", func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r)
+		w.Write([]byte(`{"ImagesDeleted":[{"Untagged":"x:1"},{"Deleted":"sha256:1"},{"Deleted":"sha256:2"}],"SpaceReclaimed":1234}`))
+	})
+	mux.HandleFunc("POST /build/prune", func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r)
+		w.Write([]byte(`{"CachesDeleted":["a","b","c"],"SpaceReclaimed":999}`))
+	})
+	mux.HandleFunc("DELETE /images/", func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r)
+		if strings.Contains(r.URL.Path, "busy") {
+			w.WriteHeader(http.StatusConflict)
+			w.Write([]byte(`{"message":"conflict: unable to delete, image is being used by a container"}`))
+			return
+		}
+		w.Write([]byte(`[{"Untagged":"x"}]`))
 	})
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	t.Setenv("DOCKER_HOST", "unix://"+sock)
+	return rec
 }
 
 func TestRefreshReadsTheEngine(t *testing.T) {
