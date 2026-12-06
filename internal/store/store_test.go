@@ -154,8 +154,8 @@ func TestHostEvents(t *testing.T) {
 	}
 
 	recent, err := st.RecentHostEvents(ctx, 10)
-	if err != nil || len(recent) != 3 {
-		t.Fatalf("recent must not list bookkeeping rows: %+v %v", recent, err)
+	if err != nil || len(recent) != 2 || recent[0].Key == "a2" || recent[1].Key == "a2" {
+		t.Fatalf("recent must not list bookkeeping rows or the silent first-run ones: %+v %v", recent, err)
 	}
 
 	// pruning forgets old events, but not ports, first sudo of a user or baselines

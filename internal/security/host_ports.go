@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -86,7 +87,9 @@ func classifyPorts(ls []listener, published map[string][]engine.PortOwner, manag
 			if !managed[o.Project] {
 				ours = false
 			}
-			who = append(who, tidy(o.Container, 60))
+			if n := tidy(o.Container, 60); !slices.Contains(who, n) { // a port published on IPv4 and IPv6 lists its container twice
+				who = append(who, n)
+			}
 		}
 		scope := "local"
 		if l.Exposed {

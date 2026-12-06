@@ -190,6 +190,13 @@ garbage
 	if exposed22.Silent || exposed22.Event.Severity != sevAlert || !ours8001.Silent || local5432.Silent || local5432.Event.Severity != sevDigest {
 		t.Fatalf("%+v / %+v / %+v", exposed22, ours8001, local5432)
 	}
+	// a port published on IPv4 and IPv6 names its container once
+	dup := map[string][]engine.PortOwner{"tcp|22": {{Container: "web", Project: "x"}, {Container: "web", Project: "x"}}}
+	for _, f := range classifyPorts(ls, dup, managed, hostNow) {
+		if f.Event.Key == "port|tcp|22|exposed" && strings.Count(f.Event.Detail, "web") != 1 {
+			t.Fatalf("container named twice: %s", f.Event.Detail)
+		}
+	}
 	// the same port published by a container of another project is not ours
 	published["tcp|8001"] = append(published["tcp|8001"], engine.PortOwner{Container: "x", Project: "other"})
 	for _, f := range classifyPorts(ls, published, managed, hostNow) {

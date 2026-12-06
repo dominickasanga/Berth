@@ -84,9 +84,12 @@ func (s *Store) MarkHostDigested(ctx context.Context, ids []int64) error {
 	return err
 }
 
-// RecentHostEvents are the newest events (not the bookkeeping rows) for the Security page.
+// RecentHostEvents are the newest events for the Security page. Not listed: the bookkeeping rows, and what
+// was recorded silently on a detector's first run (the only rows that are both emailed and digested: an alert
+// is never put in a digest, nor a digest line emailed), which would bury real events.
 func (s *Store) RecentHostEvents(ctx context.Context, limit int) ([]HostEvent, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT `+hostCols+` FROM host_events WHERE severity <> 'marker' ORDER BY at DESC, id DESC LIMIT $1`, limit)
+	rows, err := s.Pool.Query(ctx, `SELECT `+hostCols+` FROM host_events WHERE severity <> 'marker'
+		AND NOT (emailed_at IS NOT NULL AND digested_at IS NOT NULL) ORDER BY at DESC, id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}

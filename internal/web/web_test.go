@@ -1422,6 +1422,7 @@ func TestHostWatchOnTheSecurityPage(t *testing.T) {
 	now := time.Now()
 	srv.Store.RecordHostEvent(ctx, store.HostEvent{Key: "k1", At: now, Kind: "new_user", Severity: "alert", Summary: "User account created: <script>alert(1)</script>", Detail: "d"}, false)
 	srv.Store.RecordHostEvent(ctx, store.HostEvent{Key: "k2", At: now, Kind: "sudo_cmd", Severity: "digest", Summary: "bob ran as root: apt update"}, false)
+	srv.Store.RecordHostEvent(ctx, store.HostEvent{Key: "port|tcp|5432|exposed", At: now, Kind: "port", Severity: "alert", Summary: "known-at-first-run-port"}, true)
 	srv.Store.RecordHostEvent(ctx, store.HostEvent{Key: "~baseline|auth", At: now, Kind: "marker", Severity: "marker", Summary: "first run of auth"}, true)
 	page := get()
 	for _, want := range []string{"user account created", "bob ran as root: apt update", "alert", "digest"} {
@@ -1431,6 +1432,9 @@ func TestHostWatchOnTheSecurityPage(t *testing.T) {
 	}
 	if strings.Contains(page, "<script>alert(1)</script>") || !strings.Contains(page, "&lt;script&gt;") {
 		t.Error("text from a log must be escaped")
+	}
+	if strings.Contains(page, "known-at-first-run-port") {
+		t.Error("what was recorded silently on the first run is not listed")
 	}
 	if strings.Contains(page, "first run of auth") {
 		t.Error("bookkeeping rows are not events")
