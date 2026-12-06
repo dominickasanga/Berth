@@ -40,7 +40,13 @@ Last 7 days: <strong>{{.Week.Failed}}</strong> from {{.Week.IPs}} address{{if ne
 <p class="mute">Addresses come from Cloudflare's header, so they are the visitor's, not Cloudflare's. After 5 failures for one user name Berth refuses that name for 10 minutes. Every attempt is also in the Audit page.</p>{{else}}<p class="mute">No failed sign-ins in the last 7 days.</p>{{end}}
 </div>
 
-{{range .Apps}}<details class="card secapp" {{if or .Vulns .Issues .Tracked .History}}open{{end}}>
+{{if .HostOn}}<div class="card"><h2>{{icon "shield-alert"}}Host watch</h2>
+<p class="mute">Berth watches this server for sudo and account changes, commands run inside containers, containers it did not start and new listening ports. What matters is emailed at once, the rest goes into a daily digest. Berth's own apps and deploys are not reported, and what was already there when a detector first ran is not either.</p>
+<p class="row" style="gap:8px;margin:6px 0">{{range .Detectors}}<span class="badge {{if .OK}}ok{{else}}warn{{end}}" title="{{.Note}}">{{.Name}}{{if not .OK}}: {{.Note}}{{end}}</span>{{else}}<span class="mute">The detectors have not run yet.</span>{{end}}</p>
+{{if .HostEvents}}<table><tr><th>When</th><th>What</th><th></th></tr>{{range .HostEvents}}<tr><td class="mute">{{.At.Format "01-02 15:04"}}</td><td><strong>{{.Kind}}</strong>: {{.Summary}}{{if .Detail}}<div class="mute">{{.Detail}}</div>{{end}}</td><td>{{if .Alert}}<span class="badge failed">alert</span>{{else}}<span class="badge">digest</span>{{end}}</td></tr>{{end}}</table>{{else}}<p class="mute">Nothing noticed yet.</p>{{end}}
+</div>
+
+{{end}}{{range .Apps}}<details class="card secapp" {{if or .Vulns .Issues .Tracked .History}}open{{end}}>
 <summary><strong>{{.Name}}</strong>
 {{if not .Scanned}}<span class="badge">not scanned yet</span>{{else}}
 {{if .Vulns}}<span class="badge warn">{{.Vulns}} vulnerable package{{if gt .Vulns 1}}s{{end}}</span>{{end}}

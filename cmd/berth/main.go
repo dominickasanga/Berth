@@ -8,6 +8,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -239,6 +240,36 @@ func main() {
 			go (&security.SSHLoginNotifier{AuthLog: os.Getenv("BERTH_AUTH_LOG"), Store: st, Mail: mail,
 				PublicURL: strings.TrimRight(os.Getenv("BERTH_PUBLIC_URL"), "/")}).Run(ctx)
 		}
+		// Host watch: sudo and account changes, Docker events and new listening ports. It runs without mail too
+		// (the Security page shows what it finds); emails go out only when mail is set up.
+		hw := &security.HostWatch{Store: st, AuthLog: os.Getenv("BERTH_AUTH_LOG"), PublicURL: srv.PublicURL,
+			Projects: func(ctx context.Context) (map[string]bool, error) {
+				apps, err := st.ListApps(ctx)
+				if err != nil {
+					return nil, err
+				}
+				names := map[string]bool{}
+				for _, a := range apps {
+					names[deploy.ProjectName(a)] = true
+				}
+				return names, nil
+			},
+			Busy: func() bool { // a deploy of any app is running
+				apps, err := st.ListApps(context.Background())
+				if err != nil {
+					return false
+				}
+				ids := make([]int64, len(apps))
+				for i, a := range apps {
+					ids[i] = a.ID
+				}
+				return errors.Is(srv.Deploy.IdleAll(ids, func() error { return nil }), deploy.ErrBusy)
+			}}
+		if mail != nil {
+			hw.Mail = mail
+		}
+		srv.HostWatch = hw
+		go hw.Run(ctx)
 		go srv.Sampler.Run(ctx)
 		log.Printf("monitoring services every %ds, keeping %d days; alert email %s", interval, retention, map[bool]string{true: "on", false: "off (set BERTH_SMTP_HOST and BERTH_ALERT_TO)"}[mail != nil])
 		h, err := srv.Handler()

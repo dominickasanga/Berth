@@ -1,8 +1,6 @@
 package security
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"log"
@@ -45,10 +43,8 @@ type SSHLoginNotifier struct {
 	Interval  time.Duration // a minute unless set
 	PublicURL string        // base URL of Berth, for the link in the email
 
-	started  bool
-	prev     os.FileInfo
-	prevSize int64
-	lastErr  string
+	follow  logFollower
+	lastErr string
 }
 
 func (n *SSHLoginNotifier) path() string {
@@ -86,65 +82,20 @@ func loginKey(e sshEvent) string {
 	return fmt.Sprintf("%d|%s|%s|%s", e.At.Unix(), e.User, e.IP, e.Port)
 }
 
-// scanAccepted reads successful logins from one log file. Only lines that say "Accepted" are looked at
-// closely, so scanning a big log every minute stays cheap.
-func scanAccepted(path string, now time.Time) ([]sshEvent, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
+// recent returns the logins in the current log (and the rotated one when logFollower says so), from the
+// last notifyWindow.
+func (n *SSHLoginNotifier) recent(now time.Time) ([]sshEvent, error) {
 	var out []sshEvent
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 1<<20)
-	for sc.Scan() {
-		if !bytes.Contains(sc.Bytes(), []byte("Accepted ")) {
-			continue
-		}
-		at, msg, ok := logTime(sc.Text(), now)
-		if !ok {
-			continue
+	err := n.follow.scan(n.path(), []string{"Accepted "}, func(line string) {
+		at, msg, ok := logTime(line, now)
+		if !ok || now.Sub(at) > notifyWindow {
+			return
 		}
 		if m := acceptedMsg.FindStringSubmatch(msg); m != nil {
 			out = append(out, sshEvent{At: at, User: m[2], IP: m[3], Port: m[4], Method: m[1], Detail: strings.TrimSpace(m[5])})
 		}
-	}
-	return out, sc.Err()
-}
-
-// recent returns the logins in the current log. The previous (rotated) log is read too on the first check
-// and right after a rotation, so nothing between two checks is missed.
-func (n *SSHLoginNotifier) recent(now time.Time) ([]sshEvent, error) {
-	path := n.path()
-	cur, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	rotated := n.prev != nil && (!os.SameFile(n.prev, cur) || cur.Size() < n.prevSize)
-	var paths []string
-	if !n.started || rotated {
-		paths = append(paths, path+".1")
-	}
-	paths = append(paths, path)
-	var out []sshEvent
-	for _, p := range paths {
-		evs, err := scanAccepted(p, now)
-		if err != nil {
-			if p != path && os.IsNotExist(err) {
-				continue
-			}
-			return nil, err
-		}
-		out = append(out, evs...)
-	}
-	n.started, n.prev, n.prevSize = true, cur, cur.Size()
-	var keep []sshEvent
-	for _, e := range out {
-		if now.Sub(e.At) <= notifyWindow {
-			keep = append(keep, e)
-		}
-	}
-	return keep, nil
+	})
+	return out, err
 }
 
 // Check sends the emails for logins it has not dealt with yet.

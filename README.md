@@ -612,6 +612,32 @@ it stays cheap on a big log (27 ms for 109 MB, against 3 s for the full parse th
   gets one email per login). There is no filter yet. Sign-in emails need the alert email settings from section 8; without them nothing is sent.
 - If the log cannot be read, Berth says so once in its own log (not every minute) and sends nothing, and records nothing, so nothing is lost once it can be read.
 
+### Host watch
+
+Berth also watches what happens on the server **after** someone is in. It only reads; it never changes or blocks anything. It runs on its own: without email set up
+the Security page still lists what it finds, and emails go out only when the alert email settings (section 8) are there.
+
+| Detector | Reads | **Emailed at once** | Daily digest |
+|---|---|---|---|
+| Sudo and accounts | `BERTH_AUTH_LOG` (needs the `adm` group), every minute | the **first sudo** by a user Berth has not seen; a wrong sudo password; `sudo` refused; `su` to root; an account created or deleted; a user added to `sudo`, `admin`, `wheel`, `root`, `adm`, `docker`, `lxd`, `disk` or `shadow`; a password changed | every sudo command; failed `sudo`/`su` password lines; `su` to another user; a user added to any other group |
+| Docker events | the engine's event stream | a command run inside a container (`docker exec`); a container created that does **not** belong to an app Berth manages, with its risky settings (privileged, root, Docker socket, ...) | a container created while a Berth deploy was running |
+| Listening ports | `ss -tln`, every minute | a new TCP port reachable from beyond the machine (any address that is not loopback) | a new port on loopback only |
+
+- **Berth's own doings are not events.** Containers and ports of the apps Berth manages (matched by compose project) are recorded without a word, and a container's own
+  healthcheck is not a "command run inside a container" (matched exactly, so a command that merely ends like it is still reported).
+- **The first run of each detector is silent:** what is already in the log, on the ports, is history. Docker events are replayed from 10 minutes back after a restart; the database
+  makes a repeated event harmless.
+- **Each event is emailed once,** and recorded as sent only after the mail went out, so a restart repeats nothing and a failed email is retried every minute for up to 48 hours.
+  The **digest** goes out once a day from 07:00 server time (an empty day sends nothing); the day's marker is stored first, so a restart cannot send two.
+- **The email** says what, when (UTC), detail and what to check, and links to the Security page if `BERTH_PUBLIC_URL` is set. Text from the log (user names, commands) is cut to one line and a length
+  first, because the person who typed it chose it. Never a password or token.
+- **The Security page** has a Host watch card: whether each detector is working (or why not, for example the log cannot be read) and the latest 30 events. Events are kept 30 days;
+  known ports, first-sudo users and the first-run markers are kept for good, or they would alert again.
+- **Not covered, on purpose:** UDP ports (too many short-lived ones), and what a process does once running. A port that closes and later opens again is not reported again (the first
+  report stands); a login-less intruder who runs a program on an already-open port is not seen. This is a tripwire, not an intrusion detection system.
+- **Checked** with fake logs, ports and Docker events and a fake mailer, plus the SQL on a real PostgreSQL. It has **not** been run on the real server: the first thing to look at after
+  updating is the Security page's detector badges.
+
 ### Backups page (`/_berth/backups`)
 
 Shows what the TusK backup agents reported and what the receiver holds. It is on when `BERTH_BACKUPS_DIR`

@@ -236,6 +236,19 @@ func fakeDockerDF(t *testing.T, df string) *recorder {
 		rec.add(r)
 		w.Write([]byte(`{"HostConfig":{"LogConfig":{"Type":"json-file","Config":{}}}}`))
 	})
+	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r)
+		w.Write([]byte(`{"Type":"container","Action":"create","Actor":{"ID":"c9","Attributes":{"name":"evil","image":"alpine","com.docker.compose.project":"x"}},"time":1700000000,"timeNano":1700000000123456789}
+{"Type":"image","Action":"pull","Actor":{"ID":"i1","Attributes":{}},"time":1700000001}
+not json
+{"Type":"container","Action":"exec_create: sh -c id","Actor":{"ID":"c9","Attributes":{"name":"evil","image":"alpine"}},"time":1700000002}
+`))
+	})
+	mux.HandleFunc("GET /containers/json", func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r)
+		w.Write([]byte(`[{"Names":["/berth-kite-api-1"],"Labels":{"com.docker.compose.project":"berth-kite"},"Ports":[{"PublicPort":8001,"Type":"tcp"},{"PrivatePort":9,"Type":"tcp"}]},
+		 {"Names":["/pg"],"Labels":null,"Ports":[{"PublicPort":5432,"Type":"tcp"},{"PublicPort":5432,"Type":"udp"}]}]`))
+	})
 	mux.HandleFunc("POST /images/prune", func(w http.ResponseWriter, r *http.Request) {
 		rec.add(r)
 		w.Write([]byte(`{"ImagesDeleted":[{"Untagged":"x:1"},{"Deleted":"sha256:1"},{"Deleted":"sha256:2"}],"SpaceReclaimed":1234}`))

@@ -1398,3 +1398,41 @@ func TestBreakInAttemptsOnTheSecurityPage(t *testing.T) {
 		t.Error("an unreadable SSH log is explained")
 	}
 }
+
+func TestHostWatchOnTheSecurityPage(t *testing.T) {
+	ts, _, srv, cookie := setupLoggedIn(t)
+	ctx := context.Background()
+	get := func() string {
+		req, _ := http.NewRequest("GET", ts.URL+"/security", nil)
+		req.AddCookie(cookie)
+		r, err := client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(r.Body)
+		return string(b)
+	}
+	if strings.Contains(get(), "Host watch") {
+		t.Fatal("without the watcher there is no card")
+	}
+	srv.HostWatch = &security.HostWatch{}
+	if page := get(); !strings.Contains(page, "Host watch") || !strings.Contains(page, "Nothing noticed yet") {
+		t.Fatal("an empty card says so")
+	}
+	now := time.Now()
+	srv.Store.RecordHostEvent(ctx, store.HostEvent{Key: "k1", At: now, Kind: "new_user", Severity: "alert", Summary: "User account created: <script>alert(1)</script>", Detail: "d"}, false)
+	srv.Store.RecordHostEvent(ctx, store.HostEvent{Key: "k2", At: now, Kind: "sudo_cmd", Severity: "digest", Summary: "bob ran as root: apt update"}, false)
+	srv.Store.RecordHostEvent(ctx, store.HostEvent{Key: "~baseline|auth", At: now, Kind: "marker", Severity: "marker", Summary: "first run of auth"}, true)
+	page := get()
+	for _, want := range []string{"user account created", "bob ran as root: apt update", "alert", "digest"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(page, "<script>alert(1)</script>") || !strings.Contains(page, "&lt;script&gt;") {
+		t.Error("text from a log must be escaped")
+	}
+	if strings.Contains(page, "first run of auth") {
+		t.Error("bookkeeping rows are not events")
+	}
+}

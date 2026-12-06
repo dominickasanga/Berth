@@ -52,52 +52,71 @@ func ContainerIssues(inspectJSON []byte, imageBuilt map[string]time.Time, now ti
 		if c.State.Status != "running" && c.State.Status != "restarting" {
 			continue
 		}
-		name := strings.TrimPrefix(c.Name, "/")
-		add := func(sev, title, detail string) {
-			out = append(out, ContainerIssue{Container: name, Severity: sev, Title: title, Detail: detail})
-		}
-		h := c.HostConfig
-		if h.Privileged {
-			add("high", "Runs privileged", "The container has almost the same access as root on the server. Remove `privileged: true` unless the app truly needs it.")
-		}
-		for _, m := range c.Mounts {
-			if strings.HasSuffix(m.Source, "docker.sock") {
-				add("high", "Can control Docker", "The Docker socket is mounted, so anything running in this container can start containers and take over the server.")
-			}
-		}
-		for _, cap := range h.CapAdd {
-			switch strings.ToUpper(strings.TrimPrefix(strings.ToUpper(cap), "CAP_")) {
-			case "SYS_ADMIN", "ALL", "SYS_PTRACE", "SYS_MODULE":
-				add("high", "Extra Linux capability "+cap, "This capability gives wide access to the host. Check that the app really needs it.")
-			default:
-				add("low", "Extra Linux capability "+cap, "Added on top of the defaults.")
-			}
-		}
-		if h.PidMode == "host" {
-			add("high", "Shares the server's process list", "pid mode is host, so the container can see and signal every process on the server.")
-		}
-		if h.NetworkMode == "host" {
-			add("medium", "Uses the host network", "No network isolation: every port the app opens is opened on the server itself, and it can reach services listening only on localhost.")
-		}
-		if u := c.Config.User; u == "" || u == "0" || u == "root" || strings.HasPrefix(u, "0:") || strings.HasPrefix(u, "root:") {
-			add("medium", "Runs as root", "A flaw in the app would give an attacker root inside the container. Set a non-root `user:` where the image allows it.")
-		}
-		var ports []string
-		for port, binds := range h.PortBindings {
-			for _, b := range binds {
-				if b.HostIp == "" || b.HostIp == "0.0.0.0" || b.HostIp == "::" {
-					ports = append(ports, b.HostPort+" ("+strings.TrimSuffix(port, "/tcp")+")")
-				}
-			}
-		}
-		if len(ports) > 0 {
-			sort.Strings(ports)
-			add("low", "Published on all network interfaces", "Port "+strings.Join(ports, ", ")+": reachable from outside the server wherever the firewall allows it. Bind to 127.0.0.1 if only local services need it.")
-		}
-		if built, ok := imageBuilt[c.Image]; ok && now.Sub(built) > staleImageDays*24*time.Hour {
-			add("low", "Old image", fmt.Sprintf("Built %d days ago, so it misses recent security updates of its base image. Redeploy to rebuild it.", int(now.Sub(built).Hours()/24)))
+		out = append(out, issuesFor(c, imageBuilt, now)...)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return severityOrder[out[i].Severity] < severityOrder[out[j].Severity] })
+	return out, nil
+}
+
+// issuesFor lists the risky settings of one container, whatever state it is in.
+func issuesFor(c inspected, imageBuilt map[string]time.Time, now time.Time) []ContainerIssue {
+	var out []ContainerIssue
+	name := strings.TrimPrefix(c.Name, "/")
+	add := func(sev, title, detail string) {
+		out = append(out, ContainerIssue{Container: name, Severity: sev, Title: title, Detail: detail})
+	}
+	h := c.HostConfig
+	if h.Privileged {
+		add("high", "Runs privileged", "The container has almost the same access as root on the server. Remove `privileged: true` unless the app truly needs it.")
+	}
+	for _, m := range c.Mounts {
+		if strings.HasSuffix(m.Source, "docker.sock") {
+			add("high", "Can control Docker", "The Docker socket is mounted, so anything running in this container can start containers and take over the server.")
 		}
 	}
+	for _, cap := range h.CapAdd {
+		switch strings.ToUpper(strings.TrimPrefix(strings.ToUpper(cap), "CAP_")) {
+		case "SYS_ADMIN", "ALL", "SYS_PTRACE", "SYS_MODULE":
+			add("high", "Extra Linux capability "+cap, "This capability gives wide access to the host. Check that the app really needs it.")
+		default:
+			add("low", "Extra Linux capability "+cap, "Added on top of the defaults.")
+		}
+	}
+	if h.PidMode == "host" {
+		add("high", "Shares the server's process list", "pid mode is host, so the container can see and signal every process on the server.")
+	}
+	if h.NetworkMode == "host" {
+		add("medium", "Uses the host network", "No network isolation: every port the app opens is opened on the server itself, and it can reach services listening only on localhost.")
+	}
+	if u := c.Config.User; u == "" || u == "0" || u == "root" || strings.HasPrefix(u, "0:") || strings.HasPrefix(u, "root:") {
+		add("medium", "Runs as root", "A flaw in the app would give an attacker root inside the container. Set a non-root `user:` where the image allows it.")
+	}
+	var ports []string
+	for port, binds := range h.PortBindings {
+		for _, b := range binds {
+			if b.HostIp == "" || b.HostIp == "0.0.0.0" || b.HostIp == "::" {
+				ports = append(ports, b.HostPort+" ("+strings.TrimSuffix(port, "/tcp")+")")
+			}
+		}
+	}
+	if len(ports) > 0 {
+		sort.Strings(ports)
+		add("low", "Published on all network interfaces", "Port "+strings.Join(ports, ", ")+": reachable from outside the server wherever the firewall allows it. Bind to 127.0.0.1 if only local services need it.")
+	}
+	if built, ok := imageBuilt[c.Image]; ok && now.Sub(built) > staleImageDays*24*time.Hour {
+		add("low", "Old image", fmt.Sprintf("Built %d days ago, so it misses recent security updates of its base image. Redeploy to rebuild it.", int(now.Sub(built).Hours()/24)))
+	}
+	return out
+}
+
+// RiskNotes reads the output of `docker inspect` for ONE container and lists its risky settings, even if
+// it has not started yet (the host watch looks at a container the moment it is created).
+func RiskNotes(inspectJSON []byte) ([]ContainerIssue, error) {
+	var c inspected
+	if err := json.Unmarshal(inspectJSON, &c); err != nil {
+		return nil, fmt.Errorf("cannot read docker's answer: %w", err)
+	}
+	out := issuesFor(c, nil, time.Now())
 	sort.SliceStable(out, func(i, j int) bool { return severityOrder[out[i].Severity] < severityOrder[out[j].Severity] })
 	return out, nil
 }

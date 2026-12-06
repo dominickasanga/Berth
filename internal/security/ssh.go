@@ -96,24 +96,41 @@ var (
 	acceptedMsg = regexp.MustCompile(`^Accepted (\S+) for (\S+) from (\S+) port (\d+)(?: ssh2)?(?:: (.*))?`)
 )
 
+// parseISOTime and parseClassicTime read the two timestamp styles of Ubuntu's logs.
+func parseISOTime(s string) (time.Time, bool) {
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// parseClassicTime reads "Nov 24 12:15:03": no year, so the current one is used, or the last one for a
+// December line read in January.
+func parseClassicTime(s string, now time.Time) (time.Time, bool) {
+	t, err := time.ParseInLocation("Jan _2 15:04:05 2006", s+" "+fmt.Sprint(now.Year()), now.Location())
+	if err != nil {
+		return time.Time{}, false
+	}
+	if t.After(now.Add(24 * time.Hour)) {
+		t = t.AddDate(-1, 0, 0)
+	}
+	return t, true
+}
+
 // logTime reads the time of a log line: ISO 8601 (newer Ubuntu) or "Nov 24 12:15:03" (older, no year).
 func logTime(line string, now time.Time) (time.Time, string, bool) {
 	if m := isoLine.FindStringSubmatch(line); m != nil {
-		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
-			if t, err := time.Parse(layout, m[1]); err == nil {
-				return t, m[2], true
-			}
+		if t, ok := parseISOTime(m[1]); ok {
+			return t, m[2], true
 		}
 	}
 	if m := classicLine.FindStringSubmatch(line); m != nil {
-		t, err := time.ParseInLocation("Jan _2 15:04:05 2006", m[1]+" "+fmt.Sprint(now.Year()), now.Location())
-		if err != nil {
-			return time.Time{}, "", false
+		if t, ok := parseClassicTime(m[1], now); ok {
+			return t, m[2], true
 		}
-		if t.After(now.Add(24 * time.Hour)) { // a December line read in January
-			t = t.AddDate(-1, 0, 0)
-		}
-		return t, m[2], true
+		return time.Time{}, "", false
 	}
 	return time.Time{}, "", false
 }

@@ -12,6 +12,14 @@ import (
 	"github.com/dominickasanga/berth/internal/store"
 )
 
+// hostRow is one host-watch event on the Security page.
+type hostRow struct {
+	At              time.Time
+	Kind            string
+	Alert           bool
+	Summary, Detail string
+}
+
 // secApp is one app's row on the Security page.
 type secApp struct {
 	Name    string
@@ -71,7 +79,17 @@ func (s *Server) securityPage(w http.ResponseWriter, r *http.Request, a *store.A
 	}
 	day, _ := s.Store.LoginFailures(ctx, time.Now().Add(-24*time.Hour))
 	week, _ := s.Store.LoginFailures(ctx, time.Now().Add(-7*24*time.Hour))
-	s.render(w, "security", map[string]any{"User": a.Username, "SSH": ssh, "LoginDay": day, "LoginWeek": week, "Apps": rows, "Scanning": scanning, "Enabled": s.Security != nil,
+	var hostEvents []hostRow
+	var detectors []security.DetectorStatus
+	if s.HostWatch != nil {
+		detectors = s.HostWatch.Status()
+		if evs, err := s.Store.RecentHostEvents(ctx, 30); err == nil {
+			for _, e := range evs {
+				hostEvents = append(hostEvents, hostRow{At: e.At, Kind: security.KindLabel(e.Kind), Alert: e.Severity == "alert", Summary: e.Summary, Detail: e.Detail})
+			}
+		}
+	}
+	s.render(w, "security", map[string]any{"User": a.Username, "SSH": ssh, "HostOn": s.HostWatch != nil, "HostEvents": hostEvents, "Detectors": detectors, "LoginDay": day, "LoginWeek": week, "Apps": rows, "Scanning": scanning, "Enabled": s.Security != nil,
 		"Last": last, "Vulns": totVulns, "Issues": totIssues, "High": totHigh, "Tracked": totTracked, "History": totHistory,
 		"Flash": r.URL.Query().Get("msg")})
 }

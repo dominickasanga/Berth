@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -89,5 +90,90 @@ func TestSSHLoginNotifiedKeys(t *testing.T) {
 	got, _ = st.SSHLoginsNotified(ctx, []string{"~baseline", "1|ubuntu|1.2.3.4|22"})
 	if !got["~baseline"] || got["1|ubuntu|1.2.3.4|22"] {
 		t.Fatalf("after pruning: %v", got)
+	}
+}
+
+func TestHostEvents(t *testing.T) {
+	dsn := os.Getenv("BERTH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("BERTH_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	raw, err := Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.Pool.Exec(ctx, `CREATE SCHEMA IF NOT EXISTS store_test_host`)
+	raw.Pool.Close()
+	st, err := Open(ctx, dsn+"&search_path=store_test_host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Pool.Close()
+	st.Pool.Exec(ctx, `DELETE FROM host_events`)
+
+	now := time.Now()
+	alert := HostEvent{Key: "a1", At: now, Kind: "new_user", Severity: "alert", Summary: "User account created: x", Detail: "d"}
+	got, isNew, err := st.RecordHostEvent(ctx, alert, false)
+	if err != nil || !isNew || got.ID == 0 || got.EmailedAt != nil {
+		t.Fatalf("new alert: %+v %v %v", got, isNew, err)
+	}
+	if _, again, err := st.RecordHostEvent(ctx, alert, false); err != nil || again {
+		t.Fatalf("the same key must not be new twice: %v %v", again, err)
+	}
+	// silent rows count as sent: they are history
+	if s, _, _ := st.RecordHostEvent(ctx, HostEvent{Key: "a2", At: now, Kind: "new_user", Severity: "alert", Summary: "old"}, true); s.EmailedAt == nil || s.DigestedAt == nil {
+		t.Fatalf("silent: %+v", s)
+	}
+	st.RecordHostEvent(ctx, HostEvent{Key: "d1", At: now, Kind: "sudo_cmd", Severity: "digest", Summary: "ran"}, false)
+	st.RecordHostEvent(ctx, HostEvent{Key: "~baseline|auth", At: now.Add(-90 * 24 * time.Hour), Kind: "marker", Severity: "marker", Summary: "m"}, true)
+
+	pending, err := st.PendingHostAlerts(ctx, now.Add(-time.Hour))
+	if err != nil || len(pending) != 1 || pending[0].Key != "a1" {
+		t.Fatalf("pending alerts: %+v %v", pending, err)
+	}
+	if old, _ := st.PendingHostAlerts(ctx, now.Add(time.Hour)); len(old) != 0 {
+		t.Fatalf("alerts older than the window are not retried: %+v", old)
+	}
+	if err := st.MarkHostEmailed(ctx, got.ID); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.PendingHostAlerts(ctx, now.Add(-time.Hour)); len(p) != 0 {
+		t.Fatalf("after sending: %+v", p)
+	}
+
+	dg, err := st.PendingHostDigest(ctx)
+	if err != nil || len(dg) != 1 || dg[0].Key != "d1" {
+		t.Fatalf("digest: %+v %v", dg, err)
+	}
+	if err := st.MarkHostDigested(ctx, []int64{dg[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if dg, _ := st.PendingHostDigest(ctx); len(dg) != 0 {
+		t.Fatalf("after digest: %+v", dg)
+	}
+
+	recent, err := st.RecentHostEvents(ctx, 10)
+	if err != nil || len(recent) != 3 {
+		t.Fatalf("recent must not list bookkeeping rows: %+v %v", recent, err)
+	}
+
+	// pruning forgets old events, but not ports, first sudo of a user or baselines
+	st.RecordHostEvent(ctx, HostEvent{Key: "p1", At: now.Add(-90 * 24 * time.Hour), Kind: "port", Severity: "alert", Summary: "p"}, true)
+	st.RecordHostEvent(ctx, HostEvent{Key: "su1", At: now.Add(-90 * 24 * time.Hour), Kind: "sudo_user", Severity: "alert", Summary: "s"}, true)
+	st.RecordHostEvent(ctx, HostEvent{Key: "old", At: now.Add(-90 * 24 * time.Hour), Kind: "sudo_cmd", Severity: "digest", Summary: "o"}, true)
+	if err := st.PruneHostEvents(ctx, now.Add(-30*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	rows, _ := st.Pool.Query(ctx, `SELECT key FROM host_events ORDER BY key`)
+	for rows.Next() {
+		var k string
+		rows.Scan(&k)
+		keys = append(keys, k)
+	}
+	rows.Close()
+	if strings.Join(keys, ",") != "a1,a2,d1,p1,su1,~baseline|auth" {
+		t.Fatalf("after pruning: %v", keys)
 	}
 }

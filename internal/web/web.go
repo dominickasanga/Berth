@@ -63,6 +63,8 @@ type Server struct {
 	Docker *docker.Collector
 	// Access keeps the latest SSH report (failed attempts, logins) for the Security page.
 	Access *security.AccessWatcher
+	// HostWatch notices sudo, account, Docker and port changes on the server; the Security page lists what it found.
+	HostWatch *security.HostWatch
 	// LoginMail, when set, emails every successful sign-in (nil turns it off). PublicURL is the base URL
 	// (including the prefix) used for the link in that email.
 	LoginMail monitor.Mailer
