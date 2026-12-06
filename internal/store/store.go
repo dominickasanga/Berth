@@ -404,6 +404,18 @@ func (s *Store) ListAudit(ctx context.Context, limit int, before int64) ([]Audit
 	return out, rows.Err()
 }
 
+// SignInHistory describes an address that has just signed in: whether the user signed in from it
+// before (only sign-ins recorded since Berth began noting the address count), and how many failed or
+// refused attempts came from it in the 24 hours up to now. The failure count is a floor: the audit
+// trail records at most 20 failures a minute.
+func (s *Store) SignInHistory(ctx context.Context, user, ip string, now time.Time) (seenBefore bool, failures int, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT
+		EXISTS (SELECT 1 FROM audit_log WHERE action='login' AND who=$1 AND target=$2),
+		(SELECT count(*) FROM audit_log WHERE action IN ('login.failed','login.blocked') AND target=$2 AND at >= $3)`,
+		user, ip, now.Add(-24*time.Hour)).Scan(&seenBefore, &failures)
+	return
+}
+
 // LoginIP is one address that failed to sign in to Berth.
 type LoginIP struct {
 	IP    string

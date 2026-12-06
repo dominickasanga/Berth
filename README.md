@@ -577,6 +577,23 @@ are never read into a result.
 - A check that cannot run (folder missing, no `git`, Docker not reachable, the database unreachable)
   says so instead of showing "nothing found".
 
+### Sign-in emails
+
+Every **successful** sign-in to Berth is emailed through the same channel as the alerts (`BERTH_ALERT_TO`, with GopherPost or SMTP: see section 8).
+Without email set up nothing is sent. A failed sign-in is not emailed (it is in the audit trail and on this page).
+
+- **What it says:** the user, the time (UTC), the visitor's address (Cloudflare's header, else the first forwarded address, else the connection's) and,
+  if different, the connection Berth itself saw, the browser's `User-Agent`, the method, when the session ends, and the server and Berth build.
+  Never the password, the authenticator code or the session token.
+- **How it compares** (this is what tells you whether it was you): whether this user has signed in from that address before, and how many failed or refused attempts
+  came from that address in the last 24 hours. The subject starts with `[Berth] CHECK sign-in` for a **new address** or **5 or more failures first** (the same bar as the
+  SSH check above: that is what a guessed password looks like). The failure count is a floor, because the audit trail keeps at most 20 failures a minute.
+  Sign-ins made before this feature did not record their address, so after updating, your usual address shows as new once.
+- The sign-in is now recorded in the Audit page with its address.
+- It is sent in the background, once. A slow or broken mail server never delays or blocks a sign-in; a failure is only in Berth's log (`sign-in email for ... not sent`).
+  If `BERTH_PUBLIC_URL` is set, the email links to the Audit page.
+- Addresses are never looked up (no location, no reverse DNS) or sent anywhere except in this email.
+
 ### Backups page (`/_berth/backups`)
 
 Shows what the TusK backup agents reported and what the receiver holds. It is on when `BERTH_BACKUPS_DIR`

@@ -63,6 +63,10 @@ type Server struct {
 	Docker *docker.Collector
 	// Access keeps the latest SSH report (failed attempts, logins) for the Security page.
 	Access *security.AccessWatcher
+	// LoginMail, when set, emails every successful sign-in (nil turns it off). PublicURL is the base URL
+	// (including the prefix) used for the link in that email.
+	LoginMail monitor.Mailer
+	PublicURL string
 	// Version is shown in the page footer so you can see which build is running.
 	Version string
 	// RequestLog is "quiet" (default), "all" or "off": see logRequests.
@@ -376,7 +380,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail()
 		return
 	}
-	token, err := s.Store.NewSession(r.Context(), a.ID, 12*time.Hour)
+	const sessionTTL = 12 * time.Hour
+	token, err := s.Store.NewSession(r.Context(), a.ID, sessionTTL)
 	if err != nil {
 		http.Error(w, "server error", 500)
 		return
@@ -387,7 +392,21 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: s.cookiePath(), HttpOnly: true,
 		Secure: s.CookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: 12 * 3600})
 	setLoggedUser(r.Context(), a.Username)
-	s.Store.Audit(r.Context(), a.Username, "login", "")
+	ip := clientAddress(r)
+	// read the history before this sign-in is written to it
+	known, failures, herr := s.Store.SignInHistory(r.Context(), a.Username, ip, time.Now())
+	if herr != nil {
+		log.Printf("sign-in history of %s: %v", a.Username, herr)
+	}
+	s.Store.Audit(r.Context(), a.Username, "login", ip)
+	if s.LoginMail != nil {
+		d := signIn{User: a.Username, At: time.Now(), Address: ip, Peer: clientHost(r.RemoteAddr), Agent: r.UserAgent(), Expires: time.Now().Add(sessionTTL),
+			Known: known, Failures: failures, NoData: herr != nil, Version: s.Version}
+		if s.PublicURL != "" {
+			d.AuditURL = s.PublicURL + "/audit"
+		}
+		sendSignInEmail(s.LoginMail, d)
+	}
 	s.redirect(w, r, "/")
 }
 

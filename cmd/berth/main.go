@@ -228,6 +228,7 @@ func main() {
 		srv.Sampler = &monitor.Sampler{Store: st, Box: box, Mail: mail, ProjectName: deploy.ProjectName, BackupsDir: os.Getenv("BERTH_BACKUPS_DIR"), Interval: time.Duration(interval) * time.Second,
 			Retention: time.Duration(retention) * 24 * time.Hour, PublicURL: strings.TrimRight(os.Getenv("BERTH_PUBLIC_URL"), "/")}
 		srv.MailOn = mail != nil
+		srv.LoginMail, srv.PublicURL = mail, strings.TrimRight(os.Getenv("BERTH_PUBLIC_URL"), "/")
 		srv.Security = &security.Runner{Store: st, Dir: srv.Deploy.CheckoutDir, ProjectName: deploy.ProjectName, Vuln: &security.VulnChecker{}}
 		go srv.Security.Run(ctx)
 		srv.Docker = &docker.Collector{}
