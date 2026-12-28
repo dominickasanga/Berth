@@ -66,6 +66,19 @@ apps:
     folder_names: [nyasahub-web-app, nyasahub-web]
     monitor: true
 
+  - name: moringa-payments
+    title: Moringa payments
+    repo: https://github.com/dominickasanga/moringa-payments
+    branch: main
+    # Host network, using the host's Postgres and SB-API. Needs APP_PORT=8585 (the port Traefik
+    # sends /moringapayments to). Before the first deploy, stop the old systemd service
+    # (moringa-dev): each running copy has its own nightly payout timer, and a second copy
+    # stays alive, looking healthy, even when the port is taken.
+    compose_file: docker-compose.yml
+    folder_names: [moringa-payments]
+    public_url: https://proworkwave.com/moringapayments/
+    monitor: true
+
   # ---- support services and other apps that already run in Docker on the server ----
   # compose_project is the project the running containers belong to. Berth then adopts them in
   # place (same containers, same named volumes) instead of creating "berth-<app>" copies, which

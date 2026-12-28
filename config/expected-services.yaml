@@ -52,6 +52,12 @@ services:
     port: 3000
     params: {url: "http://127.0.0.1:3000/robots.txt", expect: "200"}
     note: "NyasaHub web."
+  - name: moringa-payments
+    kind: http
+    host: 127.0.0.1
+    port: 8585
+    params: {url: "http://127.0.0.1:8585/moringapayments/robots.txt", expect: "200"}
+    note: "Moringa payments web."
   - {name: traefik, kind: tcp, host: 127.0.0.1, port: 443, note: "Traefik, the front door for the proxied apps. If it is down, they are all unreachable."}
   - {name: pgadmin, kind: tcp, host: 127.0.0.1, port: 81, note: "pgAdmin."}
   - {name: tusk-receiver, kind: tcp, host: 127.0.0.1, port: 5183, note: "TusK receiver."}
