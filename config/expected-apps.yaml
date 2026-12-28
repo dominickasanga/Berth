@@ -123,6 +123,16 @@ apps:
     compose_project: sb-spoof-server     # container: sb-spoof-server (8686)
     monitor: true
 
+  - name: sb-hydra-server
+    title: SB Hydra server (link previews for crawlers)
+    repo: https://github.com/dominickasanga/SB-HydraServer
+    branch: main
+    # Host network, port 8687: Chrome opens StyleSpot at localhost:5173. Stop the old process on
+    # 8687 before the first deploy.
+    compose_file: docker-compose.yml
+    folder_names: [sb-hydraserver, sb-hydra-server]
+    monitor: true
+
   - name: tusk
     title: TusK (receiver + its own Postgres)
     repo: https://github.com/dominickasanga/TusK

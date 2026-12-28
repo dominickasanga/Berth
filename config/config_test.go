@@ -7,7 +7,7 @@ func TestEmbeddedListIsValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"kite360-web", "kite360-api", "nyasahub-api", "sb-api", "nyasahub-web", "moringa-payments", "gopherpost", "gotenberg", "sb-web", "sb-spoof-server", "tusk", "tusk-receiver", "pgadmin4"}
+	want := []string{"kite360-web", "kite360-api", "nyasahub-api", "sb-api", "nyasahub-web", "moringa-payments", "gopherpost", "gotenberg", "sb-web", "sb-spoof-server", "sb-hydra-server", "tusk", "tusk-receiver", "pgadmin4"}
 	if len(apps) != len(want) {
 		t.Fatalf("unexpected list: %+v", apps)
 	}

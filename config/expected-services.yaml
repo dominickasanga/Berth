@@ -46,6 +46,12 @@ services:
     port: 8686
     params: {url: "http://127.0.0.1:8686/health", expect: "200"}
     note: "SB proxy between the StyleSpot apps and SB-API."
+  - name: sb-hydra-server
+    kind: http
+    host: 127.0.0.1
+    port: 8687
+    params: {url: "http://127.0.0.1:8687/health", expect: "200"}
+    note: "SB Hydra server: link previews. People opening business and booking links go through it too."
   - name: kite360-web
     kind: http
     host: 127.0.0.1
