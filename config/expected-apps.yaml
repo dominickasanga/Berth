@@ -113,6 +113,16 @@ apps:
     compose_project: sb-web-app          # image: sb-web-app_vite-app
     monitor: true
 
+  - name: sb-spoof-server
+    title: SB proxy (between the StyleSpot apps and SB-API)
+    repo: https://github.com/dominickasanga/SB-Web-APP
+    branch: main
+    subfolder: sb-spoof-server           # same repository and folder as sb-web, with its own compose file
+    compose_file: docker-compose.yml
+    folder_names: [sb-web-app, sb-web]
+    compose_project: sb-spoof-server     # container: sb-spoof-server (8686)
+    monitor: true
+
   - name: tusk
     title: TusK (receiver + its own Postgres)
     repo: https://github.com/dominickasanga/TusK

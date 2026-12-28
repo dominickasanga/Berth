@@ -40,6 +40,12 @@ services:
     port: 8580
     params: {url: "http://127.0.0.1:8580/health"}
     note: "SB API health endpoint."
+  - name: sb-spoof-server
+    kind: http
+    host: 127.0.0.1
+    port: 8686
+    params: {url: "http://127.0.0.1:8686/health", expect: "200"}
+    note: "SB proxy between the StyleSpot apps and SB-API."
   - name: kite360-web
     kind: http
     host: 127.0.0.1
