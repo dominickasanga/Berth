@@ -52,6 +52,12 @@ services:
     port: 8687
     params: {url: "http://127.0.0.1:8687/health", expect: "200"}
     note: "SB Hydra server: link previews. People opening business and booking links go through it too."
+  - name: image-server
+    kind: http
+    host: 127.0.0.1
+    port: 8088
+    params: {url: "http://127.0.0.1:8088/health", expect: "200"}
+    note: "Image server (img2) health endpoint."
   - name: kite360-web
     kind: http
     host: 127.0.0.1

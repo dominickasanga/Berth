@@ -133,6 +133,17 @@ apps:
     folder_names: [sb-hydraserver, sb-hydra-server]
     monitor: true
 
+  - name: image-server
+    title: Image server (img2)
+    repo: https://github.com/dominickasanga/image_server
+    branch: main
+    # Port 8088. Stop and disable the old systemd service (img2.service) before the first deploy.
+    # Use the existing folder: the uploaded images are in its uploads/. A clone needs UPLOADS_DIR.
+    compose_file: docker-compose.yml
+    folder_names: [image_server, image-server]
+    public_url: https://proworkwave.com/img2/gallery
+    monitor: true
+
   - name: tusk
     title: TusK (receiver + its own Postgres)
     repo: https://github.com/dominickasanga/TusK
